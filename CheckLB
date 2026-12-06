@@ -1,18 +1,167 @@
+if not game:IsLoaded() then
+    pcall(function()
+        game.Loaded:Wait()
+    end)
+end
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 
-local LocalPlayer = Players.LocalPlayer
-local GUI_NAME = "PumpkinCatches_Leaderboard_HUD"
+-- ==================== ĐỌC CẤU HÌNH TỪ GETGENV ====================
+local function ParseStringList(val)
+    local list = {}
+    if type(val) == "string" then
+        for part in val:gmatch("[^,]+") do
+            local trimmed = part:match("^%s*(.-)%s*$")
+            if trimmed ~= "" then
+                table.insert(list, trimmed)
+            end
+        end
+    elseif type(val) == "table" then
+        for _, v in ipairs(val) do
+            if type(v) == "string" then
+                local trimmed = v:match("^%s*(.-)%s*$")
+                if trimmed ~= "" then
+                    table.insert(list, trimmed)
+                end
+            end
+        end
+    end
+    return list
+end
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+local userCfg = type(env.LeaderboardConfig) == "table" and env.LeaderboardConfig or {}
+
+local CONFIG = {
+    -- Cấu hình Leaderboard HUD
+    MAX_BOARDS_DISPLAY = tonumber(userCfg.MaxBoardsDisplay) or 2,
+    PREFERRED_KEYWORDS = ParseStringList(userCfg.PreferredKeyword or userCfg.PREFERRED_KEYWORDS),
+
+    -- Cấu hình Auto Tap Nearby
+    AUTO_TAP_ENABLED = (userCfg.AutoTap ~= false),
+    TAP_INTERVAL = tonumber(userCfg.TapInterval) or 0.08,
+    MAX_HIT_DISTANCE = tonumber(userCfg.MaxHitDistance) or 120,
+    MAX_TARGETS_PER_CYCLE = tonumber(userCfg.MaxTargetsPerCycle) or 3,
+}
+
+local EXCLUDED_BOARDS = {
+    RAP = true,
+    Power = true,
+    Clans = true,
+    BestPet = true,
+    Achievements = true,
+    Quests = true,
+    MysteryStoreSales = true, -- BXH mùa trước
+}
+
+for _, extraExclude in ipairs(ParseStringList(userCfg.ExcludeBoards)) do
+    EXCLUDED_BOARDS[extraExclude] = true
+end
+
+local COLOR_UP_HEX = "#3CE87A"
+local COLOR_DOWN_HEX = "#FF4D4F"
+local MAX_DISPLAY_ORDER = 2147483647
+local GUI_NAME = "Auto_Leaderboard_HUD"
+
+local function GetLocalPlayer()
+    local lp = Players.LocalPlayer
+    if not lp then
+        lp = Players:GetPropertyChangedSignal("LocalPlayer"):Wait() and Players.LocalPlayer
+    end
+    return lp
+end
+
+-- ==================== HÀM TIỆN ÍCH & ĐỘ ƯU TIÊN HIỂN THỊ CAO NHẤT ====================
+local function GetSafeGuiParent()
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then return hui end
+    end
+    local okCore = pcall(function()
+        return CoreGui.Name
+    end)
+    if okCore then
+        return CoreGui
+    end
+    local lp = GetLocalPlayer()
+    return lp and (lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 15))
+end
+
+local function GetAllGuiContainers()
+    local containers = {}
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then table.insert(containers, hui) end
+    end
+    pcall(function()
+        if CoreGui and CoreGui.Name then
+            table.insert(containers, CoreGui)
+        end
+    end)
+    local lp = Players.LocalPlayer
+    if lp and lp:FindFirstChild("PlayerGui") then
+        table.insert(containers, lp.PlayerGui)
+    end
+    return containers
+end
+
+local function DemoteCompetingGui(child, mySg)
+    if child and child:IsA("ScreenGui") and child ~= mySg and child.Name ~= GUI_NAME then
+        if child.DisplayOrder >= MAX_DISPLAY_ORDER then
+            pcall(function()
+                child.DisplayOrder = MAX_DISPLAY_ORDER - 5
+            end)
+        end
+    end
+end
+
+local function ForceHudAboveOverlays(sg)
+    if not sg or not sg.Parent then return end
+    sg.Enabled = true
+    sg.DisplayOrder = MAX_DISPLAY_ORDER
+
+    for _, container in ipairs(GetAllGuiContainers()) do
+        pcall(function()
+            for _, child in ipairs(container:GetChildren()) do
+                DemoteCompetingGui(child, sg)
+            end
+        end)
+    end
+end
+
+local function EscapeRichText(str)
+    return tostring(str or "")
+        :gsub("&", "&amp;")
+        :gsub("<", "&lt;")
+        :gsub(">", "&gt;")
+end
 
 local function FormatCommas(value, fallback)
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
         return fallback or "0"
     end
-    local digits = string.format("%.0f", math.floor(value))
-    return (digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+    local digits = string.format("%.0f", math.floor(math.abs(value)))
+    local formatted = (digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+    if value < 0 then
+        return "-" .. formatted
+    end
+    return formatted
+end
+
+local function FormatDeltaBadge(delta)
+    if type(delta) ~= "number" or delta == 0 then
+        return ""
+    end
+    if delta > 0 then
+        return string.format(' | <font color="%s"><b>↑ %s</b></font>', COLOR_UP_HEX, FormatCommas(delta))
+    else
+        return string.format(' | <font color="%s"><b>↓ %s</b></font>', COLOR_DOWN_HEX, FormatCommas(math.abs(delta)))
+    end
 end
 
 local function SafeRequire(parent, ...)
@@ -21,76 +170,305 @@ local function SafeRequire(parent, ...)
         if not cur then return nil end
         cur = cur:FindFirstChild(name)
     end
-    if not cur then return nil end
+    if not cur or not cur:IsA("ModuleScript") then return nil end
     local ok, mod = pcall(require, cur)
     return ok and mod or nil
 end
 
-local function GetGuiParent()
-    if type(gethui) == "function" then
-        local ok, ui = pcall(gethui)
-        if ok and ui then return ui end
-    end
-    local okCore = pcall(function() return CoreGui.Name end)
-    if okCore then return CoreGui end
-    return LocalPlayer and (LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10))
+-- ==================== QUÉT ĐA BXH HIỆN TẠI (PS99 + PSX) ====================
+local LeaderboardCmds = nil
+local boardMetaCache = {}
+local boardContestFlag = {}
+
+local function GetLibrary()
+    return ReplicatedStorage:FindFirstChild("Library")
 end
 
-local Library = ReplicatedStorage:FindFirstChild("Library")
-local LeaderboardCmds = SafeRequire(Library, "Client", "LeaderboardCmds")
-local PumpkinContestsUtil = SafeRequire(Library, "Util", "PumpkinContestsUtil")
-
-local function GetLeaderboardData(customBoardId)
-    if not LeaderboardCmds then
-        LeaderboardCmds = SafeRequire(Library, "Client", "LeaderboardCmds")
+local function GetLeaderboardCmds()
+    if LeaderboardCmds then return LeaderboardCmds end
+    local lib = GetLibrary()
+    if lib then
+        LeaderboardCmds = SafeRequire(lib, "Client", "LeaderboardCmds")
     end
-    if not PumpkinContestsUtil then
-        PumpkinContestsUtil = SafeRequire(Library, "Util", "PumpkinContestsUtil")
+    return LeaderboardCmds
+end
+
+local function CollectCandidateBoardIds()
+    local ids = {}
+    local seen = {}
+
+    local function AddId(id, meta, isContest)
+        if type(id) == "string" and id ~= "" and not seen[id] then
+            seen[id] = true
+            table.insert(ids, id)
+        end
+        if type(id) == "string" then
+            if type(meta) == "table" and not boardMetaCache[id] then
+                boardMetaCache[id] = meta
+            end
+            if isContest then
+                boardContestFlag[id] = true
+            end
+        end
     end
 
-    local boardId = customBoardId
-        or (PumpkinContestsUtil and PumpkinContestsUtil.BOARD_ID)
-        or "PumpkinTycoonCatches"
+    local dirNames = { "LeaderboardContests", "LeaderboardsV2", "Leaderboards" }
+    local lib = GetLibrary()
 
-    local rank, score = nil, 0
-
-    if LeaderboardCmds and type(LeaderboardCmds.Get) == "function" then
-        local okGet, state = pcall(LeaderboardCmds.Get, boardId)
-        if okGet and type(state) == "table" then
-            local myData = type(state.LocalPlayer) == "table" and state.LocalPlayer or nil
-            if myData then
-                local r = tonumber(myData.GlobalRank)
-                if r and r >= 1 and r == r and r < math.huge then
-                    rank = math.floor(r)
-                end
-                local s = tonumber(myData.Score)
-                if s and s >= 0 and s == s and s < math.huge then
-                    score = math.floor(s)
+    local dir = lib and lib:FindFirstChild("Directory")
+    if dir then
+        for _, dName in ipairs(dirNames) do
+            local isContest = (dName == "LeaderboardContests")
+            local mod = SafeRequire(dir, dName)
+            if type(mod) == "table" then
+                for k, v in pairs(mod) do
+                    AddId(k, v, isContest)
                 end
             end
         end
     end
 
-    return {
-        rank = rank,
-        score = score,
-    }
+    local rawDir = ReplicatedStorage:FindFirstChild("__DIRECTORY")
+    if rawDir then
+        for _, dName in ipairs(dirNames) do
+            local isContest = (dName == "LeaderboardContests")
+            local folder = rawDir:FindFirstChild(dName)
+            if folder then
+                if folder:IsA("ModuleScript") then
+                    local ok, mod = pcall(require, folder)
+                    if ok and type(mod) == "table" then
+                        for k, v in pairs(mod) do
+                            AddId(k, v, isContest)
+                        end
+                    end
+                else
+                    for _, child in ipairs(folder:GetChildren()) do
+                        if child:IsA("ModuleScript") then
+                            local ok, mod = pcall(require, child)
+                            AddId(child.Name, ok and mod or nil, isContest)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local cmds = GetLeaderboardCmds()
+    if cmds and type(cmds.GetAll) == "function" then
+        local okAll, allBoards = pcall(cmds.GetAll)
+        if okAll and type(allBoards) == "table" then
+            for k, v in pairs(allBoards) do
+                if type(k) == "string" then
+                    AddId(k, v, false)
+                elseif type(v) == "string" then
+                    AddId(v, nil, false)
+                end
+            end
+        end
+    end
+
+    return ids
 end
 
-local function MakeDraggable(guiObject)
+local function ExtractRankAndScore(state)
+    if type(state) ~= "table" then return nil, 0 end
+
+    local myData = type(state.LocalPlayer) == "table" and state.LocalPlayer or state
+    local rank, score = nil, 0
+
+    local r = tonumber(myData.GlobalRank or myData.Rank or myData.Position or myData.Placement)
+    if r and r >= 1 and r == r and r < math.huge then
+        rank = math.floor(r)
+    end
+
+    local s = tonumber(myData.Score or myData.Points or myData.Value)
+    if s and s >= 0 and s == s and s < math.huge then
+        score = math.floor(s)
+    end
+
+    return rank, score
+end
+
+local function QueryBoard(boardId)
+    local cmds = GetLeaderboardCmds()
+    if not cmds then return nil, 0, nil end
+
+    local rank, score, rawState = nil, 0, nil
+
+    if type(cmds.Get) == "function" then
+        local okGet, state = pcall(cmds.Get, boardId)
+        if okGet and type(state) == "table" then
+            rawState = state
+            rank, score = ExtractRankAndScore(state)
+        end
+    end
+
+    if not rank and score == 0 and type(cmds.GetData) == "function" then
+        local okData, stateData = pcall(cmds.GetData, boardId)
+        if okData and type(stateData) == "table" then
+            rawState = rawState or stateData
+            rank, score = ExtractRankAndScore(stateData)
+        end
+    end
+
+    return rank, score, rawState
+end
+
+local function GetBoardTimestamps(meta, state)
+    local startTs, endTs = 0, 0
+    local function Scan(tbl)
+        if type(tbl) ~= "table" then return end
+        local s = tonumber(tbl.StartTime or tbl.StartTimestamp or tbl.StartsAt)
+        if s and s > 1000000000 and s > startTs then
+            startTs = s
+        end
+        local e = tonumber(tbl.EndTime or tbl.EndTimestamp or tbl.ExpireTime or tbl.EndsAt or tbl.FinishTime)
+        if e and e > 1000000000 and e > endTs then
+            endTs = e
+        end
+    end
+    Scan(meta)
+    Scan(state)
+    if type(state) == "table" then
+        Scan(state.Config)
+        Scan(state.Metadata)
+    end
+    return startTs, endTs
+end
+
+local function IsBoardExpiredOrInactive(boardId, meta, state)
+    if EXCLUDED_BOARDS[boardId] then
+        return true
+    end
+
+    local nowUnix = os.time()
+
+    local function CheckFlags(tbl)
+        if type(tbl) ~= "table" then return false end
+        if tbl.Ended == true or tbl.Expired == true or tbl.Archived == true or tbl.Disabled == true or tbl.Hidden == true then
+            return true
+        end
+        if tbl.Active == false or tbl.Enabled == false then
+            return true
+        end
+        return false
+    end
+
+    if CheckFlags(meta) or CheckFlags(state) then
+        return true
+    end
+    if type(state) == "table" and (CheckFlags(state.Config) or CheckFlags(state.Metadata)) then
+        return true
+    end
+
+    local startTs, endTs = GetBoardTimestamps(meta, state)
+    if endTs > 0 and endTs <= nowUnix then
+        return true
+    end
+    if startTs > 0 and startTs > (nowUnix + 60) then
+        return true
+    end
+
+    return false
+end
+
+local cachedBoardList = nil
+local lastListScan = 0
+
+local function GetAllActiveBoards()
+    local now = os.clock()
+    if not cachedBoardList or #cachedBoardList == 0 or (now - lastListScan) >= 15 then
+        lastListScan = now
+        cachedBoardList = CollectCandidateBoardIds()
+    end
+
+    local nowUnix = os.time()
+    local validBoards = {}
+
+    for idx, boardId in ipairs(cachedBoardList) do
+        local meta = boardMetaCache[boardId]
+        local rank, score, rawState = QueryBoard(boardId)
+
+        if not IsBoardExpiredOrInactive(boardId, meta, rawState) then
+            local hasActivity = (rank ~= nil) or (score > 0)
+            local startTs, endTs = GetBoardTimestamps(meta, rawState)
+            local isTimedActive = (endTs > nowUnix)
+            local isContest = boardContestFlag[boardId] or (type(meta) == "table" and meta.Rewards ~= nil)
+
+            local priority = 1
+            if isTimedActive then
+                priority = priority + 6
+            elseif isContest then
+                priority = priority + 4
+            end
+
+            if hasActivity then
+                priority = priority + 2
+            end
+
+            local idLower = string.lower(boardId)
+            for _, kw in ipairs(CONFIG.PREFERRED_KEYWORDS) do
+                if kw ~= "" and string.find(idLower, string.lower(kw), 1, true) then
+                    priority = priority + 10
+                    break
+                end
+            end
+
+            table.insert(validBoards, {
+                boardId = boardId,
+                rank = rank,
+                score = score,
+                priority = priority,
+                startTs = startTs,
+                order = idx,
+            })
+        end
+    end
+
+    table.sort(validBoards, function(a, b)
+        if a.priority ~= b.priority then
+            return a.priority > b.priority
+        end
+        if a.startTs ~= b.startTs then
+            return a.startTs > b.startTs
+        end
+        return a.order < b.order
+    end)
+
+    local finalBoards = {}
+    for _, item in ipairs(validBoards) do
+        table.insert(finalBoards, item)
+        if #finalBoards >= CONFIG.MAX_BOARDS_DISPLAY then
+            break
+        end
+    end
+
+    if #finalBoards == 0 then
+        table.insert(finalBoards, {
+            boardId = "None",
+            rank = nil,
+            score = 0,
+        })
+    end
+
+    return finalBoards
+end
+
+-- ==================== GIAO DIỆN HUD GÓC PHẢI + NÚT AUTO TAP ====================
+local function MakeDraggable(frame)
     local dragging = false
     local activeInput = nil
     local dragStart = Vector2.zero
-    local startPos = guiObject.Position
+    local startPos = frame.Position
 
-    guiObject.InputBegan:Connect(function(input)
+    frame.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch
         then
             dragging = true
             activeInput = input
             dragStart = Vector2.new(input.Position.X, input.Position.Y)
-            startPos = guiObject.Position
+            startPos = frame.Position
         end
     end)
 
@@ -100,7 +478,7 @@ local function MakeDraggable(guiObject)
             or input.UserInputType == Enum.UserInputType.Touch
         then
             local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStart
-            guiObject.Position = UDim2.new(
+            frame.Position = UDim2.new(
                 startPos.X.Scale,
                 startPos.X.Offset + delta.X,
                 startPos.Y.Scale,
@@ -117,85 +495,205 @@ local function MakeDraggable(guiObject)
     end)
 end
 
-local function CreateLeftRainbowHud()
-    local targetParent = GetGuiParent()
-    if not targetParent then return end
+local function CreateRightHud()
+    local guiParent = GetSafeGuiParent()
+    if not guiParent then return end
 
-    local old = targetParent:FindFirstChild(GUI_NAME)
-    if old then
-        pcall(old.Destroy, old)
+    for _, container in ipairs(GetAllGuiContainers()) do
+        pcall(function()
+            local old = container:FindFirstChild(GUI_NAME)
+            if old then old:Destroy() end
+        end)
     end
+
+    local W, H = 290, 186
 
     local sg = Instance.new("ScreenGui")
     sg.Name = GUI_NAME
     sg.ResetOnSpawn = false
-    sg.DisplayOrder = 2147483647
+    sg.DisplayOrder = MAX_DISPLAY_ORDER
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.IgnoreGuiInset = true
-    sg.Parent = targetParent
+    sg.Parent = guiParent
+
+    ForceHudAboveOverlays(sg)
+
+    -- Tự động hạ DisplayOrder của bất kỳ UI nào mới spawn sau nếu nó tranh mức cao nhất
+    for _, container in ipairs(GetAllGuiContainers()) do
+        pcall(function()
+            container.ChildAdded:Connect(function(child)
+                if sg and sg.Parent then
+                    task.defer(DemoteCompetingGui, child, sg)
+                end
+            end)
+        end)
+    end
+
+    local frame = Instance.new("Frame")
+    frame.Name = "LeaderboardBox"
+    frame.Size = UDim2.new(0, W, 0, H)
+    frame.Position = UDim2.new(1, -(W + 12), 0, 56)
+    frame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+    frame.BackgroundTransparency = 0.15
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.ZIndex = 999998
+    frame.Parent = sg
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = frame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(36, 196, 255)
+    stroke.Thickness = 1.4
+    stroke.Transparency = 0.1
+    stroke.Parent = frame
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -18, 0, 20)
+    title.Position = UDim2.new(0, 10, 0, 5)
+    title.BackgroundTransparency = 1
+    title.Text = "AUTO LB PS99 + PSX"
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+    title.TextColor3 = Color3.fromRGB(48, 208, 255)
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.ZIndex = 999999
+    title.Parent = frame
 
     local body = Instance.new("TextLabel")
-    body.Name = "LeaderboardText"
-    body.AutomaticSize = Enum.AutomaticSize.XY
-    body.Size = UDim2.new(0, 0, 0, 0)
-    body.AnchorPoint = Vector2.new(0, 0)
-    body.Position = UDim2.new(0, 14, 0, 56)
+    body.Size = UDim2.new(1, -18, 1, -62)
+    body.Position = UDim2.new(0, 10, 0, 25)
     body.BackgroundTransparency = 1
-    body.Text = "Đang tải...\nFPS: --"
-    body.Font = Enum.Font.GothamBlack
-    body.TextSize = 14
-    body.LineHeight = 1.2
-    body.TextColor3 = Color3.fromRGB(255, 255, 255)
+    body.RichText = true
+    body.Text = "Đang quét 2 BXH..."
+    body.Font = Enum.Font.GothamMedium
+    body.TextSize = 11
+    body.LineHeight = 1.15
+    body.TextColor3 = Color3.fromRGB(242, 246, 250)
     body.TextXAlignment = Enum.TextXAlignment.Left
     body.TextYAlignment = Enum.TextYAlignment.Top
-    body.ZIndex = 1000000
-    body.Active = true
-    body.Parent = sg
+    body.TextWrapped = true
+    body.ZIndex = 999999
+    body.Parent = frame
 
-    local textStroke = Instance.new("UIStroke")
-    textStroke.Color = Color3.fromRGB(0, 0, 0)
-    textStroke.Thickness = 1.6
-    textStroke.Transparency = 0.2
-    textStroke.Parent = body
+    local toggleBtn = Instance.new("TextButton")
+    toggleBtn.Name = "AutoTapToggle"
+    toggleBtn.Size = UDim2.new(1, -20, 0, 28)
+    toggleBtn.Position = UDim2.new(0, 10, 1, -36)
+    toggleBtn.BorderSizePixel = 0
+    toggleBtn.Font = Enum.Font.GothamBold
+    toggleBtn.TextSize = 12
+    toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    toggleBtn.ZIndex = 999999
+    toggleBtn.Parent = frame
 
-    MakeDraggable(body)
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 6)
+    btnCorner.Parent = toggleBtn
+
+    local function UpdateToggleUI()
+        if CONFIG.AUTO_TAP_ENABLED then
+            toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 165, 95)
+            toggleBtn.Text = "Auto Tap: ON"
+        else
+            toggleBtn.BackgroundColor3 = Color3.fromRGB(175, 65, 65)
+            toggleBtn.Text = "Auto Tap: OFF"
+        end
+    end
+
+    UpdateToggleUI()
+    toggleBtn.MouseButton1Click:Connect(function()
+        CONFIG.AUTO_TAP_ENABLED = not CONFIG.AUTO_TAP_ENABLED
+        UpdateToggleUI()
+    end)
+
+    MakeDraggable(frame)
 
     local lastLbFetch = 0
-    local cachedData = GetLeaderboardData()
+    local lastLayerCheck = 0
+    local cachedBoards = GetAllActiveBoards()
     local lastText = ""
 
-    -- Biến đo FPS trung bình mỗi 0.5 giây để số hiển thị ổn định, không bị nhảy loạn
-    local frameCount = 0
-    local lastFpsUpdate = os.clock()
-    local currentFps = 0
+    local hudTracker = {}
+
+    local function UpdateHudDeltas(boards)
+        for _, b in ipairs(boards) do
+            local id = b.boardId
+            if id and id ~= "None" then
+                local st = hudTracker[id]
+                if not st then
+                    st = {
+                        lastRank = b.rank,
+                        rankDelta = 0,
+                        lastScore = (b.score and b.score > 0) and b.score or nil,
+                        scoreDelta = 0,
+                    }
+                    hudTracker[id] = st
+                else
+                    if type(b.rank) == "number" then
+                        if type(st.lastRank) == "number" and b.rank ~= st.lastRank then
+                            st.rankDelta = st.lastRank - b.rank
+                        end
+                        st.lastRank = b.rank
+                    end
+
+                    if type(b.score) == "number" and b.score > 0 then
+                        if type(st.lastScore) == "number" and b.score ~= st.lastScore then
+                            st.scoreDelta = b.score - st.lastScore
+                        end
+                        st.lastScore = b.score
+                    end
+                end
+            end
+        end
+    end
+
+    UpdateHudDeltas(cachedBoards)
+
+    task.spawn(function()
+        task.wait(3.0)
+        if not sg.Parent then return end
+        ForceHudAboveOverlays(sg)
+        cachedBoards = GetAllActiveBoards()
+        UpdateHudDeltas(cachedBoards)
+    end)
 
     local function Render()
         local now = os.clock()
-        frameCount += 1
 
-        -- Cập nhật màu cầu vồng
-        local hue = (now * 0.25) % 1
-        body.TextColor3 = Color3.fromHSV(hue, 0.85, 1)
-
-        -- Tính FPS mỗi 0.5s
-        local fpsElapsed = now - lastFpsUpdate
-        if fpsElapsed >= 0.5 then
-            currentFps = math.floor((frameCount / fpsElapsed) + 0.5)
-            frameCount = 0
-            lastFpsUpdate = now
+        if (now - lastLayerCheck) >= 1.0 then
+            lastLayerCheck = now
+            ForceHudAboveOverlays(sg)
         end
 
-        -- Cập nhật Rank | Score mỗi 0.35s
-        if (now - lastLbFetch) >= 0.35 then
+        if (now - lastLbFetch) >= 0.8 then
             lastLbFetch = now
-            cachedData = GetLeaderboardData()
+            cachedBoards = GetAllActiveBoards()
+            UpdateHudDeltas(cachedBoards)
         end
 
-        local rankStr = cachedData.rank and ("#" .. FormatCommas(cachedData.rank)) or "Unranked"
-        local scoreStr = FormatCommas(cachedData.score)
+        local curPlayer = Players.LocalPlayer
+        local accName = EscapeRichText((curPlayer and curPlayer.Name) or "Unknown")
+        local lines = {
+            "Tên: " .. accName,
+        }
 
-        local nextText = rankStr .. " | " .. scoreStr .. "\nFPS: " .. tostring(currentFps)
+        for i, b in ipairs(cachedBoards) do
+            local st = hudTracker[b.boardId]
+            local rankStr = b.rank and ("#" .. FormatCommas(b.rank)) or "Unranked"
+            local scoreStr = FormatCommas(b.score)
 
+            local rankDeltaBadge = st and FormatDeltaBadge(st.rankDelta) or ""
+            local scoreDeltaBadge = st and FormatDeltaBadge(st.scoreDelta) or ""
+
+            table.insert(lines, string.format("BXH %d: %s", i, EscapeRichText(b.boardId)))
+            table.insert(lines, string.format(" -> Rank: %s%s", rankStr, rankDeltaBadge))
+            table.insert(lines, string.format(" -> Score: %s%s", scoreStr, scoreDeltaBadge))
+        end
+
+        local nextText = table.concat(lines, "\n")
         if nextText ~= lastText then
             lastText = nextText
             body.Text = nextText
@@ -209,4 +707,66 @@ local function CreateLeftRainbowHud()
     end)
 end
 
-CreateLeftRainbowHud()
+CreateRightHud()
+
+-- ==================== AUTO TAP NEARBY BREAKABLES ====================
+local Network = ReplicatedStorage:WaitForChild("Network", 15)
+local TapRemote = Network and Network:WaitForChild("Breakables_PlayerDealDamage", 15)
+
+local function GetPartPos(obj)
+    if obj:IsA("BasePart") then
+        return obj.Position
+    elseif obj:IsA("Model") then
+        local primary = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        if primary then return primary.Position end
+        return obj:GetPivot().Position
+    end
+    return nil
+end
+
+task.spawn(function()
+    while true do
+        if CONFIG.AUTO_TAP_ENABLED then
+            pcall(function()
+                if not TapRemote then
+                    Network = ReplicatedStorage:FindFirstChild("Network")
+                    TapRemote = Network and Network:FindFirstChild("Breakables_PlayerDealDamage")
+                    return
+                end
+
+                local lp = GetLocalPlayer()
+                local char = lp and lp.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if not hrp then return end
+
+                local things = Workspace:FindFirstChild("__THINGS")
+                local breakables = things and things:FindFirstChild("Breakables")
+                if not breakables then return end
+
+                local maxDist = math.min(CONFIG.MAX_HIT_DISTANCE or 120, 220)
+                local targets = {}
+
+                for _, b in ipairs(breakables:GetChildren()) do
+                    local pos = GetPartPos(b)
+                    if pos then
+                        local dist = (hrp.Position - pos).Magnitude
+                        if dist <= maxDist then
+                            local uid = b:GetAttribute("BreakableUID") or b.Name
+                            table.insert(targets, { uid = uid, dist = dist })
+                        end
+                    end
+                end
+
+                if #targets == 0 then return end
+                table.sort(targets, function(a, b) return a.dist < b.dist end)
+
+                local limit = math.min(#targets, CONFIG.MAX_TARGETS_PER_CYCLE or 3)
+                for i = 1, limit do
+                    TapRemote:FireServer(targets[i].uid)
+                end
+            end)
+        end
+
+        task.wait(CONFIG.TAP_INTERVAL or 0.08)
+    end
+end)
