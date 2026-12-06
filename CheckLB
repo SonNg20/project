@@ -158,9 +158,9 @@ local function FormatDeltaBadge(delta)
         return ""
     end
     if delta > 0 then
-        return string.format(' | <font color="%s"><b>↑ %s</b></font>', COLOR_UP_HEX, FormatCommas(delta))
+        return string.format(' (<font color="%s"><b>↑%s</b></font>)', COLOR_UP_HEX, FormatCommas(delta))
     else
-        return string.format(' | <font color="%s"><b>↓ %s</b></font>', COLOR_DOWN_HEX, FormatCommas(math.abs(delta)))
+        return string.format(' (<font color="%s"><b>↓%s</b></font>)', COLOR_DOWN_HEX, FormatCommas(math.abs(delta)))
     end
 end
 
@@ -454,7 +454,7 @@ local function GetAllActiveBoards()
     return finalBoards
 end
 
--- ==================== GIAO DIỆN HUD GÓC PHẢI + NÚT AUTO TAP ====================
+-- ==================== GIAO DIỆN HUD GỌN NHẸ + NÚT AUTO TAP ====================
 local function MakeDraggable(frame)
     local dragging = false
     local activeInput = nil
@@ -506,7 +506,7 @@ local function CreateRightHud()
         end)
     end
 
-    local W, H = 290, 186
+    local W, H = 225, 92
 
     local sg = Instance.new("ScreenGui")
     sg.Name = GUI_NAME
@@ -518,7 +518,6 @@ local function CreateRightHud()
 
     ForceHudAboveOverlays(sg)
 
-    -- Tự động hạ DisplayOrder của bất kỳ UI nào mới spawn sau nếu nó tranh mức cao nhất
     for _, container in ipairs(GetAllGuiContainers()) do
         pcall(function()
             container.ChildAdded:Connect(function(child)
@@ -532,74 +531,59 @@ local function CreateRightHud()
     local frame = Instance.new("Frame")
     frame.Name = "LeaderboardBox"
     frame.Size = UDim2.new(0, W, 0, H)
-    frame.Position = UDim2.new(1, -(W + 12), 0, 56)
+    frame.Position = UDim2.new(1, -(W + 10), 0, 52)
     frame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
-    frame.BackgroundTransparency = 0.15
+    frame.BackgroundTransparency = 0.08
     frame.BorderSizePixel = 0
     frame.Active = true
     frame.ZIndex = 999998
     frame.Parent = sg
 
     local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
+    corner.CornerRadius = UDim.new(0, 8)
     corner.Parent = frame
 
     local stroke = Instance.new("UIStroke")
     stroke.Color = Color3.fromRGB(36, 196, 255)
-    stroke.Thickness = 1.4
-    stroke.Transparency = 0.1
+    stroke.Thickness = 1.2
+    stroke.Transparency = 0.15
     stroke.Parent = frame
 
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -18, 0, 20)
-    title.Position = UDim2.new(0, 10, 0, 5)
-    title.BackgroundTransparency = 1
-    title.Text = "AUTO LB PS99 + PSX"
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 12
-    title.TextColor3 = Color3.fromRGB(48, 208, 255)
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.ZIndex = 999999
-    title.Parent = frame
-
-    local body = Instance.new("TextLabel")
-    body.Size = UDim2.new(1, -18, 1, -62)
-    body.Position = UDim2.new(0, 10, 0, 25)
-    body.BackgroundTransparency = 1
-    body.RichText = true
-    body.Text = "Đang quét 2 BXH..."
-    body.Font = Enum.Font.GothamMedium
-    body.TextSize = 11
-    body.LineHeight = 1.15
-    body.TextColor3 = Color3.fromRGB(242, 246, 250)
-    body.TextXAlignment = Enum.TextXAlignment.Left
-    body.TextYAlignment = Enum.TextYAlignment.Top
-    body.TextWrapped = true
-    body.ZIndex = 999999
-    body.Parent = frame
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, -82, 0, 18)
+    nameLabel.Position = UDim2.new(0, 8, 0, 5)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Text = "Loading..."
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextSize = 11
+    nameLabel.TextColor3 = Color3.fromRGB(48, 208, 255)
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLabel.ZIndex = 999999
+    nameLabel.Parent = frame
 
     local toggleBtn = Instance.new("TextButton")
     toggleBtn.Name = "AutoTapToggle"
-    toggleBtn.Size = UDim2.new(1, -20, 0, 28)
-    toggleBtn.Position = UDim2.new(0, 10, 1, -36)
+    toggleBtn.Size = UDim2.new(0, 64, 0, 18)
+    toggleBtn.Position = UDim2.new(1, -72, 0, 5)
     toggleBtn.BorderSizePixel = 0
     toggleBtn.Font = Enum.Font.GothamBold
-    toggleBtn.TextSize = 12
+    toggleBtn.TextSize = 10
     toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     toggleBtn.ZIndex = 999999
     toggleBtn.Parent = frame
 
     local btnCorner = Instance.new("UICorner")
-    btnCorner.CornerRadius = UDim.new(0, 6)
+    btnCorner.CornerRadius = UDim.new(0, 5)
     btnCorner.Parent = toggleBtn
 
     local function UpdateToggleUI()
         if CONFIG.AUTO_TAP_ENABLED then
             toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 165, 95)
-            toggleBtn.Text = "Auto Tap: ON"
+            toggleBtn.Text = "Tap: ON"
         else
             toggleBtn.BackgroundColor3 = Color3.fromRGB(175, 65, 65)
-            toggleBtn.Text = "Auto Tap: OFF"
+            toggleBtn.Text = "Tap: OFF"
         end
     end
 
@@ -608,6 +592,22 @@ local function CreateRightHud()
         CONFIG.AUTO_TAP_ENABLED = not CONFIG.AUTO_TAP_ENABLED
         UpdateToggleUI()
     end)
+
+    local body = Instance.new("TextLabel")
+    body.Size = UDim2.new(1, -16, 1, -28)
+    body.Position = UDim2.new(0, 8, 0, 25)
+    body.BackgroundTransparency = 1
+    body.RichText = true
+    body.Text = "Đang quét BXH..."
+    body.Font = Enum.Font.GothamMedium
+    body.TextSize = 10
+    body.LineHeight = 1.15
+    body.TextColor3 = Color3.fromRGB(242, 246, 250)
+    body.TextXAlignment = Enum.TextXAlignment.Left
+    body.TextYAlignment = Enum.TextYAlignment.Top
+    body.TextWrapped = true
+    body.ZIndex = 999999
+    body.Parent = frame
 
     MakeDraggable(frame)
 
@@ -675,12 +675,10 @@ local function CreateRightHud()
         end
 
         local curPlayer = Players.LocalPlayer
-        local accName = EscapeRichText((curPlayer and curPlayer.Name) or "Unknown")
-        local lines = {
-            "Tên: " .. accName,
-        }
+        nameLabel.Text = (curPlayer and curPlayer.Name) or "Unknown"
 
-        for i, b in ipairs(cachedBoards) do
+        local lines = {}
+        for _, b in ipairs(cachedBoards) do
             local st = hudTracker[b.boardId]
             local rankStr = b.rank and ("#" .. FormatCommas(b.rank)) or "Unranked"
             local scoreStr = FormatCommas(b.score)
@@ -688,9 +686,8 @@ local function CreateRightHud()
             local rankDeltaBadge = st and FormatDeltaBadge(st.rankDelta) or ""
             local scoreDeltaBadge = st and FormatDeltaBadge(st.scoreDelta) or ""
 
-            table.insert(lines, string.format("BXH %d: %s", i, EscapeRichText(b.boardId)))
-            table.insert(lines, string.format(" -> Rank: %s%s", rankStr, rankDeltaBadge))
-            table.insert(lines, string.format(" -> Score: %s%s", scoreStr, scoreDeltaBadge))
+            table.insert(lines, string.format('<font color="#9AD8FF">%s</font>', EscapeRichText(b.boardId)))
+            table.insert(lines, string.format("%s%s | %s%s", rankStr, rankDeltaBadge, scoreStr, scoreDeltaBadge))
         end
 
         local nextText = table.concat(lines, "\n")
